@@ -76,7 +76,9 @@ function ensure_dir(dir) {
 	let st = stat(dir);
 	if (st && st.type == 'directory')
 		return true;
-	try { mkdir(dir); } catch { }
+	// ucode 的 fs.mkdir() 只建单层目录，/etc/wifirelay/stock 这类多级路径要先有父目录；
+	// 直接用 mkdir -p，父级不存在也能一次建成
+	run([ 'mkdir', '-p', dir ]);
 	st = stat(dir);
 	return !!(st && st.type == 'directory');
 }

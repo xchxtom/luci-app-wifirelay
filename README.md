@@ -63,8 +63,8 @@ luci-app-wifirelay/
 
 ```sh
 python tools/make_pkg.py
-python tools/build_ipk.py --version 2026.12.20-r5
-# 产物：dist/luci-app-wifirelay_2026.12.20-r5_all.ipk
+python tools/build_ipk.py --version 2026.12.20-r6
+# 产物：dist/luci-app-wifirelay_2026.12.20-r6_all.ipk
 ```
 
 依赖：`relayd`、`luci-proto-relay`；扫描用系统自带的 `iwinfo` 命令行（LuCI 环境默认已有）。`rpcd-mod-iwinfo` 不是必需的。

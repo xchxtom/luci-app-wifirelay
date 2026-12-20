@@ -11,7 +11,7 @@ LUCI_DEPENDS:=+relayd +luci-proto-relay
 
 PKG_NAME:=luci-app-wifirelay
 PKG_VERSION:=2026.12.20
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=Apache-2.0
 
 include $(TOPDIR)/feeds/luci/luci.mk
