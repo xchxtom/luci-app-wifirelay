@@ -223,6 +223,14 @@
 	min-width: 0;
 }
 
+.wr-down-mode {
+	max-width: 480px;
+}
+
+.wr-down-fields {
+	margin-top: 12px;
+}
+
 .wr-label {
 	font-size: 92%;
 	font-weight: 500;

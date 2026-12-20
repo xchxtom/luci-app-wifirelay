@@ -28,6 +28,11 @@ var ENC_OPTIONS = [
 	[ 'none', '开放（无密码）' ]
 ];
 
+var DOWN_MODE_OPTIONS = [
+	[ 'existing', '不设置下行（沿用本机原有 AP，默认）' ],
+	[ 'custom', '新建下行 AP（填写 SSID / 加密 / 密码）' ]
+];
+
 var PREFIX_OPTIONS = [
 	[ '24', '255.255.255.0（/24）' ],
 	[ '16', '255.255.0.0（/16）' ],
@@ -150,6 +155,8 @@ return view.extend({
 		var gateway = settings.gateway || st.lan && st.lan.gateway || '';
 		var ip = settings.ip || suggestIp(gateway);
 		var prefix = String(settings.prefix || 24);
+		/* 下行 AP 可选：旧版设置里没有 down_enable 时，有 down_ssid 视为「新建下行」 */
+		var downEnable = (typeof settings.down_enable === 'boolean') ? settings.down_enable : !!settings.down_ssid;
 
 		/* ---------------- 控件 ---------------- */
 
@@ -167,6 +174,14 @@ return view.extend({
 		var selDownEnc = makeSelect(ENC_OPTIONS, settings.down_enc || 'psk2');
 		var inDownKey = E('input', { type: 'password', 'class': 'cbi-input-text', placeholder: '8–63 位；开放网络留空', autocomplete: 'new-password', maxlength: '63' });
 		inDownKey.value = (settings.down_enc && settings.down_enc !== 'none') ? (settings.down_key || '') : '';
+		var selDownMode = makeSelect(DOWN_MODE_OPTIONS, downEnable ? 'custom' : 'existing');
+		this.downFieldsBox = E('div', { 'class': 'wr-grid wr-down-fields' }, [
+			fld('下行射频', selDownRadio, '与上行同一射频时，下行 AP 会共用信道并降为半速；双频机建议上/下行分开射频。'),
+			fld('终端 Wi-Fi 名称（SSID）', inDownSsid, null),
+			fld('终端加密方式', selDownEnc, null),
+			fld('终端 Wi-Fi 密码', inDownKey, '密码需 8–63 位。')
+		]);
+		this.downHint = E('div', { 'class': 'wr-help' });
 
 		var inGw = E('input', { type: 'text', 'class': 'cbi-input-text', placeholder: '例如 192.168.10.1' });
 		inGw.value = gateway;
@@ -177,9 +192,13 @@ return view.extend({
 		this.form = {
 			mode: mode,
 			up_radio: selUpRadio, up_ssid: inUpSsid, up_enc: selUpEnc, up_key: inUpKey,
-			down_radio: selDownRadio, down_ssid: inDownSsid, down_enc: selDownEnc, down_key: inDownKey,
+			down_mode: selDownMode, down_radio: selDownRadio, down_ssid: inDownSsid, down_enc: selDownEnc, down_key: inDownKey,
 			gateway: inGw, ip: inIp, prefix: selPrefix
 		};
+		selDownMode.addEventListener('change', function() {
+			self.setDownMode(selDownMode.value === 'custom');
+		});
+		this.setDownMode(downEnable);
 
 		/* 上行射频变化时，如果下行射频原来跟着上行，就一起跟着变 */
 		var trackDown = (selDownRadio.value === selUpRadio.value);
@@ -284,14 +303,14 @@ return view.extend({
 			]),
 
 			E('div', { 'class': 'wr-card' }, [
-				E('h3', {}, '② 下行：发射给终端'),
-				E('div', { 'class': 'wr-grid' }, [
-					fld('下行射频', selDownRadio, '与上行同一射频时，下行 AP 会自动跟随上级信道；双频机建议上/下行分开射频。'),
-					fld('终端 Wi-Fi 名称（SSID）', inDownSsid, null),
-					fld('终端加密方式', selDownEnc, null),
-					fld('终端 Wi-Fi 密码', inDownKey, '密码需 8–63 位。'),
+				E('h3', {}, '② 下行：发射给终端（可选）'),
+				E('div', { 'class': 'wr-field wr-down-mode' }, [
+					E('div', { 'class': 'wr-label' }, '下行处理方式'),
+					selDownMode,
+					this.downHint
 				]),
-				E('div', { 'class': 'wr-help' }, '提示：上行射频上原有的 STA/AP 接口，以及所选下行射频上原有的 AP 接口会被自动停用（还原时恢复）。')
+				this.downFieldsBox,
+				E('div', { 'class': 'wr-help' }, '提示：上行射频上原有的 STA/AP 接口会被自动停用；只有选「新建下行 AP」时才会停用所选下行射频上原有的 AP。还原时恢复。')
 			]),
 
 			E('div', { 'class': 'wr-card' }, [
@@ -323,6 +342,13 @@ return view.extend({
 
 	/* ---------------- 交互 ---------------- */
 
+	setDownMode: function(on) {
+		this.downFieldsBox.style.display = on ? '' : 'none';
+		this.downHint.textContent = on
+			? '将新建（或覆盖）下行 AP：写入 wireless.wifirelay_ap（network=lan）；与上行 STA 同射频时共用信道、速率减半。'
+			: '不新建下行 AP：本机原有的 AP（例如 2.4G 的原有 Wi-Fi）保持原样继续发射，终端连它们即可上网；仅自动停用与上行 STA 同射频的 AP。';
+	},
+
 	setMode: function(val) {
 		var self = this;
 		this.form.mode = val;
@@ -339,16 +365,18 @@ return view.extend({
 
 	collect: function() {
 		var f = this.form;
+		var downOn = f.down_mode.value === 'custom';
 		return {
 			mode: f.mode,
 			up_radio: f.up_radio.value,
 			up_ssid: trim(f.up_ssid.value),
 			up_enc: f.up_enc.value,
 			up_key: f.up_key.value,
-			down_radio: f.down_radio.value,
-			down_ssid: trim(f.down_ssid.value),
-			down_enc: f.down_enc.value,
-			down_key: f.down_key.value,
+			down_enable: downOn,
+			down_radio: downOn ? f.down_radio.value : '',
+			down_ssid: downOn ? trim(f.down_ssid.value) : '',
+			down_enc: downOn ? f.down_enc.value : 'none',
+			down_key: downOn ? f.down_key.value : '',
 			gateway: trim(f.gateway.value),
 			ip: trim(f.ip.value),
 			prefix: parseInt(f.prefix.value, 10)
@@ -358,12 +386,22 @@ return view.extend({
 	validate: function(v) {
 		if (!v.up_ssid) return '请填写上级 Wi-Fi 名称（可点「扫描附近 Wi-Fi」选取）';
 		if (v.up_enc !== 'none' && (v.up_key.length < 8 || v.up_key.length > 63)) return '上级 Wi-Fi 密码需为 8–63 位';
-		if (!v.down_ssid) return '请填写终端 Wi-Fi 名称（下行 SSID）';
-		if (v.down_enc !== 'none' && (v.down_key.length < 8 || v.down_key.length > 63)) return '终端 Wi-Fi 密码需为 8–63 位';
+		if (v.down_enable) {
+			if (!v.down_ssid) return '请填写终端 Wi-Fi 名称（下行 SSID），或把下行改为「不设置下行」';
+			if (v.down_enc !== 'none' && (v.down_key.length < 8 || v.down_key.length > 63)) return '终端 Wi-Fi 密码需为 8–63 位';
+			if (v.up_radio === v.down_radio && v.up_ssid === v.down_ssid) return '同一射频上，上行与下行 Wi-Fi 名称不能相同';
+		} else {
+			/* 不新建下行：应用后至少要有 1 个不在上行射频上的已启用原有 AP，否则终端没有任何 Wi-Fi 可连 */
+			var aps = (this.st && this.st.host_wds && this.st.host_wds.aps) || [];
+			var usable = aps.filter(function(a) {
+				return a.enabled && a.section !== 'wifirelay_ap' && a.section !== 'wifirelay_sta' && a.device !== v.up_radio;
+			});
+			if (!usable.length)
+				return '已选「不设置下行」，但应用后本机没有可用的下行 AP（与上行同射频的原有 AP 会被停用）；请改为「新建下行 AP」';
+		}
 		if (!isIpv4(v.gateway)) return '请填写正确的上级网关 IP（例如 192.168.10.1）';
 		if (!isIpv4(v.ip)) return '请填写正确的本机管理 IP（例如 192.168.10.2）';
 		if (v.ip === v.gateway) return '本机管理 IP 不能与上级网关相同';
-		if (v.up_radio === v.down_radio && v.up_ssid === v.down_ssid) return '同一射频上，上行与下行 Wi-Fi 名称不能相同';
 		return null;
 	},
 
@@ -437,7 +475,9 @@ return view.extend({
 		var body = [
 			E('p', {}, '模式：' + (v.mode === 'wds' ? 'WDS 真桥接（4 地址）' : 'relayd 伪桥接（通用）')),
 			E('p', {}, '上行：%s（%s，%s）'.format(v.up_ssid, v.up_radio, encLabel(v.up_enc))),
-			E('p', {}, '下行：%s（%s，%s）'.format(v.down_ssid, v.down_radio, encLabel(v.down_enc))),
+			(v.down_enable
+				? E('p', {}, '下行：新建 %s（%s，%s）'.format(v.down_ssid, v.down_radio, encLabel(v.down_enc)))
+				: E('p', {}, '下行：不新建，沿用本机原有 AP（原有 AP 保持原样）')),
 			E('p', {}, '管理地址：http://%s/ （掩码 /%s，网关 %s）'.format(v.ip, v.prefix, v.gateway)),
 			E('p', { 'class': 'wr-warn-text' }, '应用后本机 LAN 会改成上面的静态地址并关闭 DHCP，无线与网络会重启，当前页面会断开；请用新地址重新登录。'),
 			(!this.st.backup ? E('p', { 'class': 'wr-muted' }, '首次应用会自动备份当前 wireless/network/dhcp/firewall 配置，可在本页一键还原。') : null)
@@ -627,6 +667,15 @@ return view.extend({
 		row('本机管理地址', (lan.ipaddr || '—')
 			+ (lan.proto ? '　proto ' + lan.proto : '')
 			+ '　LAN DHCP ' + (lan.dhcp_ignore ? '已关闭' : '开启'));
+
+		var ap = st.ap || {};
+		var apParts = [];
+		if (ap.own) apParts.push((ap.own_ssid || '（未知 SSID）') + '（' + (ap.own_device || '?') + '，本插件创建）');
+		(ap.others || []).forEach(function(a) {
+			apParts.push((a.ssid || '（未知 SSID）') + '（' + (a.device || '?') + '，原有 AP）');
+		});
+		if (apParts.length) row('下行 Wi-Fi', apParts.join('、'));
+		else row('下行 Wi-Fi', E('span', { 'class': 'wr-warn-text' }, '没有启用的 AP'));
 
 		row('配置备份', st.backup ? '已有（可还原到应用前配置）' : '暂无（首次应用时自动创建）');
 

@@ -13,12 +13,15 @@ OpenWrt / ImmortalWrt 的 **无线中继** 插件（LuCI JS + rpcd-ucode，无�
 
 两种模式共同的落地配置：
 
-- 无线：`wireless.wifirelay_sta`（上行 STA）+ `wireless.wifirelay_ap`（下行 AP，`network=lan`）
+- 无线：`wireless.wifirelay_sta`（上行 STA）+ 可选的下行 AP `wireless.wifirelay_ap`（`network=lan`）；
+  下行默认**不新建**（`down_enable=false`，沿用本机原有 AP），也可选择新建/覆盖一个独立 SSID 的下行 AP
 - 网络：`lan` 改静态同网段地址（`ipaddr` 用 CIDR，如 `192.168.10.2/24`），`gateway` / `dns` 指向上级网关；删掉旧 `netmask`
   - relay 模式额外建 `network.wifirelay_wwan`（`proto dhcp`）与 `network.wifirelay_relay`（`proto relay`，`network` = `lan` + `wifirelay_wwan`），并把 `wifirelay_wwan` 加入防火墙 `wan` 区域
   - wds 模式不建 wwan / relay 接口
 - DHCP：`dhcp.lan.ignore=1`，并把 `dhcpv4/dhcpv6/ra` 设为 `disabled`
-- 会停用上行射频上原有的 STA/AP，以及所选下行射频上原有的 AP（避免抢 SSID / 抢信道）；其余射频不动
+- 接口停用规则：上行射频上原有的 STA/AP 一律停用（避免与 STA 抢信道）；**只有新建下行 AP 时**才停用所选下行射频上原有的 AP，
+  「不设置下行」时其它射频上的原有 AP 全部保持原样（如 2.4G 原来的 OWRT-2.4G 继续广播，终端连它即可上网）；
+  每次应用都会把非本插件接口的 `disabled` 状态先还原成首次应用前备份里的值，再套用上述规则（多次切换不会留下残留禁用）
 - **首次应用前自动备份** `/etc/config/{wireless,network,dhcp,firewall}` 到 `/etc/wifirelay/stock/`，页面「还原为应用前配置」一键恢复
 
 ## 页面功能
@@ -29,7 +32,7 @@ OpenWrt / ImmortalWrt 的 **无线中继** 插件（LuCI JS + rpcd-ucode，无�
 - 任务进度：应用/还原由后台脚本执行，页面轮询并实时显示日志（管理 IP 变化后当前页面会断开，用新地址登录即可）
 - 中继模式选择：两张模式卡片（relayd / WDS）
 - ① 上行：上行射频、上级 SSID、**扫描附近 Wi-Fi**（`iwinfo <ifname> scan`，自动带出加密方式建议）、加密方式、密码
-- ② 下行：下行射频、SSID、加密方式、密码
+- ② 下行（可选）：处理方式下拉——**不设置下行（沿用本机现有 AP，默认）** 或 新建下行 AP（下行射频、SSID、加密方式、密码）
 - ③ 管理地址：上级网关 IP、本机管理 IP、子网掩码（前缀选择）
 - 只在 WDS 模式下出现的卡片：**允许 WDS 接入（本机作为上级）** —— 给本机所有启用的 AP 接口加/删 `wds=1`，方便上级也是 OpenWrt 时一键配对
 - 操作：应用并重启网络 / 还原为应用前配置 / 刷新状态
@@ -63,8 +66,8 @@ luci-app-wifirelay/
 
 ```sh
 python tools/make_pkg.py
-python tools/build_ipk.py --version 2026.12.20-r6
-# 产物：dist/luci-app-wifirelay_2026.12.20-r6_all.ipk
+python tools/build_ipk.py --version 2026.12.20-r7
+# 产物：dist/luci-app-wifirelay_2026.12.20-r7_all.ipk
 ```
 
 依赖：`relayd`、`luci-proto-relay`；扫描用系统自带的 `iwinfo` 命令行（LuCI 环境默认已有）。`rpcd-mod-iwinfo` 不是必需的。

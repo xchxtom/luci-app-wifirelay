@@ -342,6 +342,31 @@ function job_state() {
 
 /* ------------------------------------------------------------------ status */
 
+// 下行 AP 概况：本插件创建的 wifirelay_ap 是否启用 + 其它已启用的原有 AP
+function down_ap_info() {
+	let own = false, own_ssid = '', own_dev = '';
+	if (uget('wireless', 'wifirelay_ap', 'mode') == 'ap' && uget('wireless', 'wifirelay_ap', 'disabled') != '1') {
+		own = true;
+		own_ssid = uget('wireless', 'wifirelay_ap', 'ssid') ?? '';
+		own_dev = uget('wireless', 'wifirelay_ap', 'device') ?? '';
+	}
+	let others = [];
+	for (let s in iface_sections()) {
+		if (s == 'wifirelay_ap' || s == 'wifirelay_sta')
+			continue;
+		if (uget('wireless', s, 'mode') != 'ap')
+			continue;
+		if (uget('wireless', s, 'disabled') == '1')
+			continue;
+		push(others, {
+			section: s,
+			ssid: uget('wireless', s, 'ssid') ?? '',
+			device: uget('wireless', s, 'device') ?? ''
+		});
+	}
+	return { own: own, own_ssid: own_ssid, own_device: own_dev, others: others };
+}
+
 function api_status() {
 	let mode = current_mode();
 	let settings = read_json_file(SETTINGS_FILE);
@@ -356,6 +381,7 @@ function api_status() {
 	}
 	let has_relayd = !!stat(RELAYD_BIN);
 	let aps = host_ap_list();
+	let apinfo = down_ap_info();
 	let ap_total = 0;
 	let ap_wds = 0;
 	for (let a in aps) {
@@ -372,6 +398,8 @@ function api_status() {
 		push(warnings, 'relayd 进程未运行：请重新应用配置，或查看下方日志。');
 	if (mode != 'none' && !link.connected)
 		push(warnings, '当前未连接到上级 Wi-Fi：请检查上级是否开机、密码是否变更，或上级是否支持所选模式。');
+	if (!apinfo.own && length(apinfo.others) == 0)
+		push(warnings, '当前没有启用的下行 AP：终端无法连接本机 Wi-Fi；请新建下行 AP 或启用原有 AP。');
 
 	return {
 		ok: true,
@@ -383,6 +411,7 @@ function api_status() {
 		link: link,
 		wwan: wwan,
 		relayd: relay_running,
+		ap: apinfo,
 		packages: { relayd: has_relayd },
 		host_wds: {
 			aps: aps,
@@ -698,8 +727,6 @@ function normalize_payload(payload) {
 
 	if (!has_radio(p.up_radio))
 		return { error: '上行射频无效' };
-	if (!has_radio(p.down_radio))
-		return { error: '下行射频无效' };
 
 	let e = check_ssid(p.up_ssid, '上级 Wi-Fi 名称');
 	if (e != null)
@@ -712,17 +739,29 @@ function normalize_payload(payload) {
 	if (e != null)
 		return { error: e };
 
-	e = check_ssid(p.down_ssid, '终端 Wi-Fi 名称');
-	if (e != null)
-		return { error: e };
-	if (!in_array(ENC_LIST, p.down_enc))
-		return { error: '终端 Wi-Fi 加密方式无效' };
-	e = check_key(p.down_enc, p.down_key, '终端 Wi-Fi 密码');
-	if (e != null)
-		return { error: e };
-
-	if (p.up_radio == p.down_radio && p.up_ssid == p.down_ssid)
-		return { error: '同一射频上，上行与下行 Wi-Fi 名称不能相同' };
+	// 下行 AP 可选：down_enable=false 表示不新建下行 AP，沿用本机原有 AP；
+	// 兼容旧前端（没有 down_enable 字段）：传了非空 down_ssid 时视为要新建
+	let down_enable = (type(p.down_enable) == 'bool') ? p.down_enable
+		: (type(p.down_ssid) == 'string' && trim(p.down_ssid) != '');
+	let down_radio = '', down_ssid = '', down_enc = 'none', down_key = '';
+	if (down_enable) {
+		if (!has_radio(p.down_radio))
+			return { error: '下行射频无效（新建下行 AP 时需要选择射频）' };
+		e = check_ssid(p.down_ssid, '终端 Wi-Fi 名称');
+		if (e != null)
+			return { error: e };
+		if (!in_array(ENC_LIST, p.down_enc))
+			return { error: '终端 Wi-Fi 加密方式无效' };
+		e = check_key(p.down_enc, p.down_key, '终端 Wi-Fi 密码');
+		if (e != null)
+			return { error: e };
+		if (p.up_radio == p.down_radio && p.up_ssid == p.down_ssid)
+			return { error: '同一射频上，上行与下行 Wi-Fi 名称不能相同' };
+		down_radio = p.down_radio;
+		down_ssid = trim(p.down_ssid);
+		down_enc = p.down_enc;
+		down_key = (p.down_enc == 'none') ? '' : p.down_key;
+	}
 
 	let ip = ip_parse(p.ip);
 	if (!ip)
@@ -756,10 +795,11 @@ function normalize_payload(payload) {
 			up_ssid: trim(p.up_ssid),
 			up_enc: p.up_enc,
 			up_key: (p.up_enc == 'none') ? '' : p.up_key,
-			down_radio: p.down_radio,
-			down_ssid: trim(p.down_ssid),
-			down_enc: p.down_enc,
-			down_key: (p.down_enc == 'none') ? '' : p.down_key,
+			down_enable: down_enable,
+			down_radio: down_radio,
+			down_ssid: down_ssid,
+			down_enc: down_enc,
+			down_key: down_key,
 			ip: ip_str(ip),
 			prefix: prefix,
 			gateway: ip_str(gw)
@@ -802,22 +842,43 @@ function backup_stock() {
 	return true;
 }
 
-// 生成需要停用的其它 STA/AP 接口行（上行射频上的 STA/AP；下行射频上的 AP）
+// 读取首次应用前备份里的 disabled 原始值：true / false；备份中没有该接口则 null
+function stock_disabled(sid) {
+	let r0 = run([ 'uci', '-c', STOCK_DIR, '-q', 'get', `wireless.${sid}` ]);
+	if (r0.code != 0 || trim(r0.out) == '')
+		return null;
+	let r = run([ 'uci', '-c', STOCK_DIR, '-q', 'get', `wireless.${sid}.disabled` ]);
+	return (r.code == 0 && trim(r.out) == '1');
+}
+
+// 其它 STA/AP 接口的 disabled 归属：
+//   先以首次应用前备份里的原始状态为基准（把上一次应用停用的原有 AP 恢复回来），
+//   再停用与本次配置冲突的接口：上行射频上的 STA/AP；新建下行 AP 时，下行射频上的 AP。
+//   备份里没有的接口（之后手工新增的）只在冲突时停用，其余情况不动。
 function disable_other_ifaces(L, cfg) {
 	let sids = iface_sections();
 	for (let s in sids) {
 		if (s == 'wifirelay_sta' || s == 'wifirelay_ap')
 			continue;
-		if (uget('wireless', s, 'disabled') == '1')
-			continue;
+		let cur_dis = (uget('wireless', s, 'disabled') == '1');
 		let dev = uget('wireless', s, 'device');
 		let mode = uget('wireless', s, 'mode');
 		let hit = false;
 		if (dev == cfg.up_radio && (mode == 'sta' || mode == 'ap'))
 			hit = true;
-		if (dev == cfg.down_radio && mode == 'ap')
+		if (cfg.down_enable && dev == cfg.down_radio && mode == 'ap')
 			hit = true;
-		if (hit)
+
+		let sd = stock_disabled(s);
+		if (sd != null) {
+			let want_dis = sd || hit;
+			if (want_dis && !cur_dis)
+				push(L, uc([ 'uci', '-q', 'set', `wireless.${s}.disabled=1` ]));
+			else if (!want_dis && cur_dis)
+				push(L, uc([ 'uci', '-q', 'delete', `wireless.${s}.disabled` ]));
+			continue;
+		}
+		if (hit && !cur_dis)
 			push(L, uc([ 'uci', '-q', 'set', `wireless.${s}.disabled=1` ]));
 	}
 }
@@ -829,7 +890,7 @@ function build_apply_script(cfg) {
 	emit_header(L, 'apply', mode);
 	push(L, `MODE=${mode}`);
 
-	push(L, `log "apply start: mode=${mode} up_radio=${cfg.up_radio} down_radio=${cfg.down_radio} mgmt=${cfg.ip}/${cfg.prefix} gw=${cfg.gateway}"`);
+	push(L, `log "apply start: mode=${mode} up_radio=${cfg.up_radio} down=${cfg.down_enable ? cfg.down_radio : 'existing-aps'} mgmt=${cfg.ip}/${cfg.prefix} gw=${cfg.gateway}"`);
 	push(L, '[ -f /etc/config/wireless ] || fail "missing /etc/config/wireless"');
 	push(L, '[ -n "$(uci -q get network.lan)" ] || fail "missing network.lan"');
 	push(L, '');
@@ -857,16 +918,20 @@ function build_apply_script(cfg) {
 	push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_sta.disabled=0' ]));
 	push(L, '');
 
-	push(L, '# --- 无线：下行 AP ---');
-	push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap=wifi-iface' ]));
-	push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.device=${cfg.down_radio}` ]));
-	push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap.mode=ap' ]));
-	push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap.network=lan' ]));
-	push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.ssid=${cfg.down_ssid}` ]));
-	push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.encryption=${cfg.down_enc}` ]));
-	if (cfg.down_enc != 'none')
-		push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.key=${cfg.down_key}` ]));
-	push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap.disabled=0' ]));
+	if (cfg.down_enable) {
+		push(L, '# --- 无线：下行 AP（新建 wifirelay_ap） ---');
+		push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap=wifi-iface' ]));
+		push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.device=${cfg.down_radio}` ]));
+		push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap.mode=ap' ]));
+		push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap.network=lan' ]));
+		push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.ssid=${cfg.down_ssid}` ]));
+		push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.encryption=${cfg.down_enc}` ]));
+		if (cfg.down_enc != 'none')
+			push(L, uc([ 'uci', '-q', 'set', `wireless.wifirelay_ap.key=${cfg.down_key}` ]));
+		push(L, uc([ 'uci', '-q', 'set', 'wireless.wifirelay_ap.disabled=0' ]));
+	} else {
+		push(L, '# --- 无线：不新建下行 AP，沿用本机原有 AP（wifirelay_ap 已在上方删除） ---');
+	}
 	push(L, '');
 
 	push(L, '# --- 网络：lan 改为同网段静态地址，关闭 DHCP ---');
