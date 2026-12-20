@@ -74,15 +74,24 @@ function suggestIp(gw) {
 	return p.join('.');
 }
 
+/* 选项既支持 [value, label] 二元组（ENC_OPTIONS / PREFIX_OPTIONS），也支持 { value, label } 对象 */
+function optVal(o) {
+	return Array.isArray(o) ? o[0] : o.value;
+}
+
+function optLabel(o) {
+	return Array.isArray(o) ? o[1] : o.label;
+}
+
 function makeSelect(options, cur) {
 	var s = E('select', { 'class': 'cbi-input-select' });
 	options.forEach(function(o) {
-		s.appendChild(E('option', { value: o.value }, o.label));
+		s.appendChild(E('option', { value: String(optVal(o)) }, optLabel(o)));
 	});
-	s.value = cur;
+	cur = String(cur == null ? '' : cur);
 	for (var i = 0; i < options.length; i++) {
-		if (String(options[i].value) === String(cur)) {
-			s.value = options[i].value;
+		if (String(optVal(options[i])) === cur) {
+			s.value = String(optVal(options[i]));
 			break;
 		}
 	}
