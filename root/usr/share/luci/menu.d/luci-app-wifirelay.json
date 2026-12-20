@@ -1,0 +1,13 @@
+{
+	"admin/network/wifirelay": {
+		"title": "无线中继",
+		"order": 70,
+		"action": {
+			"type": "view",
+			"path": "wifirelay"
+		},
+		"depends": {
+			"acl": [ "luci-app-wifirelay" ]
+		}
+	}
+}

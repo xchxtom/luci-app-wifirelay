@@ -1,0 +1,15 @@
+{
+	"luci-app-wifirelay": {
+		"description": "LuCI Wi-Fi relay (relayd pseudo bridge / WDS 4-address bridge)",
+		"read": {
+			"ubus": {
+				"luci.wifirelay": [ "status", "scan", "preview" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.wifirelay": [ "apply", "restore", "set_host_wds" ]
+			}
+		}
+	}
+}
